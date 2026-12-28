@@ -1,5 +1,5 @@
 diff --git a/pkg/scheduler/preempt_reservation_test.go b/pkg/scheduler/preempt_reservation_test.go
-index 2040309..59cc712 100644
+index 2040309..9e166c7 100644
 --- a/pkg/scheduler/preempt_reservation_test.go
 +++ b/pkg/scheduler/preempt_reservation_test.go
 @@ -41,6 +41,13 @@ func asking(name string, priority int32, mem int64) *corev1.Pod {
@@ -41,6 +41,29 @@ index 2040309..59cc712 100644
  // Until a nominated pod gets its node, its planned devices are held back from
  // pods of the same or a lower priority.
  func Test_Preempt_HoldsDevicesForNominatedPod(t *testing.T) {
+@@ -238,8 +263,8 @@ func Test_Preempt_HoldsDevicesForNominatedPod(t *testing.T) {
+ 	})
+ }
+ 
+-// The entry holds the planned devices. A MIG placement the pod carries from an
+-// earlier attempt is not part of it.
++// The entry holds the planned devices, with a core for a pod without gpucores.
++// A MIG placement the pod carries from an earlier attempt is not part of it.
+ func Test_reservationFor(t *testing.T) {
+ 	pod := movePod()
+ 	pod.Annotations = map[string]string{
+@@ -261,7 +286,10 @@ func Test_reservationFor(t *testing.T) {
+ 
+ 	assert.Equal(t, held.UID, pod.UID)
+ 	assert.Equal(t, held.NodeID, moveNodeX)
+-	assert.DeepEqual(t, held.Devices, planned.devices)
++	assert.DeepEqual(t, held.Devices, device.PodDevices{nvidia.NvidiaGPUDevice: {{
++		{UUID: gpu, Type: nvidia.NvidiaGPUDevice, Usedmem: 1000, Usedcores: 1},
++	}}})
++	assert.Equal(t, planned.devices[nvidia.NvidiaGPUDevice][0][0].Usedcores, int64(0), "the plan itself must not be changed")
+ 	assert.DeepEqual(t, held.RawDevices, planned.rawDevices)
+ 	_, stale := held.Annotations[nvidia.MigAllocationsAnnotation]
+ 	assert.Assert(t, !stale, "the placement of an earlier attempt must not be held back")
 diff --git a/pkg/scheduler/reservation_test.go b/pkg/scheduler/reservation_test.go
 index 16531b8..777e2e6 100644
 --- a/pkg/scheduler/reservation_test.go
