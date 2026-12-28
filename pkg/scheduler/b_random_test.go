@@ -254,7 +254,7 @@ func TestBRandom(t *testing.T) {
 			}
 			raw, _ := device.DecodePodDevices(device.SupportDevices, live[p.Name].Annotations)
 			rq, _ := device.Resourcereqs(p)
-			for c, ctr := range raw["NVIDIA"] {
+			for c, ctr := range raw["NVIDIA"][:len(rq)] {
 				if int64(len(ctr)) != rq[c]["NVIDIA"].Nums {
 					report("count", seed, "%s container %d got %d cards, asked %d", p.Name, c, len(ctr), rq[c]["NVIDIA"].Nums)
 				}

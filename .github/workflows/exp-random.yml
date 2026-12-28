@@ -19,6 +19,7 @@ jobs:
       - name: Random scheduler test
         env:
           B_SEEDS: '20000'
+          CGO_CFLAGS: '-w -O1'
         run: |
           go test ./pkg/scheduler/ -run TestBRandom -count=1 -v -timeout 20m > out.log 2>&1 || true
           grep -v '^[IWE][0-9]\{4\}' out.log | grep -v downloading | cut -c1-900 | tail -150
