@@ -1,0 +1,24 @@
+name: exp-random
+on:
+  push:
+    branches: ['exp-random']
+permissions:
+  contents: read
+concurrency:
+  group: exp-random
+  cancel-in-progress: true
+jobs:
+  random:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Random scheduler test
+        env:
+          B_SEEDS: '20000'
+        run: |
+          go test ./pkg/scheduler/ -run TestBRandom -count=1 -v -timeout 20m > out.log 2>&1 || true
+          grep -v '^[IWE][0-9]\{4\}' out.log | grep -v downloading | cut -c1-900 | tail -150
