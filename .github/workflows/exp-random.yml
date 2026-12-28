@@ -8,33 +8,46 @@ concurrency:
   group: exp-random
   cancel-in-progress: true
 jobs:
-  random:
+  check:
     runs-on: ubuntu-22.04
-    timeout-minutes: 45
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [new, scheduler, others, lint]
     env:
       CGO_CFLAGS: '-w -O1'
-      NEW: 'Test_Filter_KeepsACoreForAnOwnerWithoutCores|Test_syncReservations_WithoutCores|Test_Preempt_KeepsACore'
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - name: Random scheduler test
+      - name: Apply the fix
         run: |
-          show() { grep -v '^[IWE][0-9]\{4\}' out.log | grep -v downloading | cut -c1-600 | tail -"$1"; }
-          t() { go test ./pkg/scheduler/ -run "$1" -count=1 -v -timeout 20m > out.log 2>&1; }
           git apply fix-test.patch fix-code.patch
-          t "$NEW|Test_reservationFor" || true
-          show 20
           rm pkg/scheduler/b_*_test.go
-          echo "=== 4 whole suite with the race detector"
-          go test ./pkg/... ./cmd/... -short --race -count=1 > out.log 2>&1 && echo "suite: ok" || { echo "suite: FAILED"; bad=1; }
-          grep -E '^(ok|FAIL|---|panic)' out.log | grep -v '^ok' | head -30
-          grep -c '^ok' out.log
-          bash hack/verify-license.sh 2>&1 | tail -3
-          bash hack/verify-import-aliases.sh 2>&1 | tail -3
+      - name: New and changed tests, license, imports
+        if: matrix.part == 'new'
+        run: |
+          go test ./pkg/scheduler/ -run 'Test_Filter_KeepsACoreForAnOwnerWithoutCores|Test_syncReservations_WithoutCores|Test_Preempt_KeepsACore|Test_reservationFor' -count=1 -v 2>&1 | grep -E '^(---|ok|FAIL|PASS)|_test.go'
+          bash hack/verify-license.sh 2>&1 | tail -1
+          bash hack/verify-import-aliases.sh 2>&1 | tail -1
+      - name: Scheduler package with the race detector
+        if: matrix.part == 'scheduler'
+        run: |
+          go test ./pkg/scheduler -short --race -count=1 > out.log 2>&1 || bad=1
+          grep -E '^(ok|FAIL|---|panic)' out.log | head -30
+          test -z "${bad:-}"
+      - name: All other packages with the race detector
+        if: matrix.part == 'others'
+        run: |
+          go list ./pkg/... ./cmd/... | grep -v '/pkg/scheduler$' > packages.txt
+          xargs go test -short --race -count=1 < packages.txt > out.log 2>&1 || bad=1
+          grep -E '^(FAIL|---|panic)' out.log | head -30 || true
+          echo "ok packages: $(grep -c '^ok' out.log)"
           test -z "${bad:-}"
       - name: golangci-lint
+        if: matrix.part == 'lint'
         uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6
         with:
           version: v2.15.0
