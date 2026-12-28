@@ -1,0 +1,26 @@
+diff --git a/pkg/scheduler/reservation.go b/pkg/scheduler/reservation.go
+index 471851d..95e3341 100644
+--- a/pkg/scheduler/reservation.go
++++ b/pkg/scheduler/reservation.go
+@@ -205,7 +205,10 @@ func (r *gpuReservation) claim() gpuClaim {
+ 	var held device.ContainerDevices
+ 	for _, d := range r.Spec.Devices {
+ 		held = append(held, device.ContainerDevice{
+-			UUID: d.UUID, Type: nvidia.NvidiaGPUDevice, Usedmem: d.MemoryMiB, Usedcores: d.Cores,
++			UUID: d.UUID, Type: nvidia.NvidiaGPUDevice, Usedmem: d.MemoryMiB,
++			// Fit refuses a pod without gpucores on a GPU whose cores are all
++			// used, so hold one core for it.
++			Usedcores: max(d.Cores, 1),
+ 		})
+ 	}
+ 	return gpuClaim{&device.PodInfo{
+@@ -759,8 +762,7 @@ func (s *Scheduler) reservationMisfit(r *gpuReservation, counted []*gpuReservati
+ 			return fmt.Sprintf("GPU %s is cordoned", want.UUID)
+ 		case d.Usedmem > d.Totalmem, d.Used > d.Count, d.Usedcores > d.Totalcore,
+ 			// As in Fit, all cores means no other pod on the GPU.
+-			want.Cores == d.Totalcore && d.Used > 1,
+-			want.Cores == 0 && d.Usedcores == d.Totalcore:
++			want.Cores == d.Totalcore && d.Used > 1:
+ 			return fmt.Sprintf("GPU %s has no room", want.UUID)
+ 		}
+ 	}

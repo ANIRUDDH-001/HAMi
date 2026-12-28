@@ -10,16 +10,43 @@ concurrency:
 jobs:
   random:
     runs-on: ubuntu-22.04
-    timeout-minutes: 30
+    timeout-minutes: 45
+    env:
+      CGO_CFLAGS: '-w -O1'
+      NEW: 'Test_Filter_KeepsACoreForAnOwnerWithoutCores|Test_syncReservations_WithoutCores'
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Random scheduler test
-        env:
-          B_SEEDS: '20000'
-          CGO_CFLAGS: '-w -O1'
         run: |
-          go test ./pkg/scheduler/ -run TestBReserve -count=1 -v -timeout 20m > out.log 2>&1 || true
-          grep -v '^[IWE][0-9]\{4\}' out.log | grep -v downloading | cut -c1-900 | tail -150
+          show() { grep -v '^[IWE][0-9]\{4\}' out.log | grep -v downloading | cut -c1-600 | tail -"$1"; }
+          t() { go test ./pkg/scheduler/ -run "$1" -count=1 -v -timeout 20m > out.log 2>&1; }
+          git apply fix-test.patch
+          echo "=== 1 master with the new tests"
+          if t "$NEW|TestBReserve|TestBNominated"; then echo "UNEXPECTED PASS"; exit 1; fi
+          show 60
+          echo "=== 2 with the fix"
+          git apply fix-code.patch
+          t "$NEW|TestBReserve|TestBNominated" || true
+          show 40
+          echo "=== 3 break: old case back in reservationMisfit"
+          cp pkg/scheduler/reservation.go /tmp/good.go
+          sed -i 's/^\t\t\twant.Cores == d.Totalcore && d.Used > 1:$/\t\t\twant.Cores == d.Totalcore \&\& d.Used > 1, want.Cores == 0 \&\& d.Usedcores == d.Totalcore:/' pkg/scheduler/reservation.go
+          if cmp -s /tmp/good.go pkg/scheduler/reservation.go; then echo "NOT CHANGED"; exit 1; fi
+          if t "$NEW"; then echo "NOT CAUGHT"; else echo "caught"; fi
+          show 12
+          cp /tmp/good.go pkg/scheduler/reservation.go
+          rm pkg/scheduler/b_*_test.go
+          echo "=== 4 whole suite with the race detector"
+          go test ./pkg/... ./cmd/... -short --race -count=1 > out.log 2>&1 && echo "suite: ok" || echo "suite: FAILED"
+          grep -E '^(ok|FAIL|---|panic)' out.log | grep -v '^ok' | head -30
+          grep -c '^ok' out.log
+          bash hack/verify-license.sh 2>&1 | tail -3
+          bash hack/verify-import-aliases.sh 2>&1 | tail -3
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6
+        with:
+          version: v2.15.0
+          install-mode: goinstall

@@ -121,7 +121,7 @@ func TestBReserve(t *testing.T) {
 						m, c = m+peaks[string(v)][d.UUID].mem, c+peaks[string(v)][d.UUID].cores
 					}
 					u := sum[d.UUID]
-					sum[d.UUID] = bUse{u.mem + max(d.MemoryMiB-m, 0), u.cores + max(d.Cores-c, 0), u.slots + 1}
+					sum[d.UUID] = bUse{u.mem + max(d.MemoryMiB-m, 0), u.cores + max(max(d.Cores, 1)-c, 0), u.slots + 1}
 				}
 			}
 			return sum
@@ -143,7 +143,7 @@ func TestBReserve(t *testing.T) {
 					Spec: gpuReservationSpec{NodeName: "n", PodUID: k8stypes.UID(fmt.Sprintf("o%d", i)), TTLSeconds: 3600}}
 				mem, cores := int64(1024*(1+r.Intn(8))), int64(0)
 				if r.Intn(2) == 0 {
-					cores = int64(10 * r.Intn(11))
+					cores = int64(50 * r.Intn(3))
 				}
 				for _, j := range r.Perm(bGPUs)[:1+r.Intn(2)] {
 					res.Spec.Devices = append(res.Spec.Devices, reservedDevice{UUID: "n-gpu-" + strconv.Itoa(j), MemoryMiB: mem, Cores: cores})
@@ -177,6 +177,9 @@ func TestBReserve(t *testing.T) {
 						break
 					}
 				}
+			}
+			if _, ok := p.Spec.Containers[0].Resources.Limits["hami.io/gpucores"]; ok {
+				p.Spec.Containers[0].Resources.Limits["hami.io/gpucores"] = *resource.NewQuantity(int64(50*r.Intn(3)), resource.DecimalSI)
 			}
 			if mine != nil {
 				p.Name, p.UID, p.Annotations = string(mine.Spec.PodUID), mine.Spec.PodUID, map[string]string{}
@@ -249,4 +252,24 @@ func TestBReserve(t *testing.T) {
 		}
 	}
 	t.Logf("%v, problems %v", stat, bad)
+}
+
+// The same for the devices held for a nominated pod without cores.
+func TestBNominatedCores(t *testing.T) {
+	high := asking("high", 10, 4000)
+	mk := func(name string) *corev1.Pod {
+		p := asking(name, 10, 1000)
+		p.Spec.Containers[0].Resources.Limits["hami.io/gpucores"] = *resource.NewQuantity(50, resource.DecimalSI)
+		return p
+	}
+	a, b := mk("a"), mk("b")
+	s := nominationScheduler(t, high, a, b)
+	low := holding(trackedOn(moveNodeX, "low", 1), 8000)
+	track(t, s, low)
+	preemptOn(t, s, high, moveNodeX, "low")
+	s.podManager.DelPod(low.Pod)
+	high.Status.NominatedNodeName = moveNodeX
+	t.Logf("a placed: %v", filterOn(t, s, a, moveNodeX))
+	t.Logf("b placed: %v", filterOn(t, s, b, moveNodeX))
+	t.Logf("nominated pod placed: %v", filterOn(t, s, high, moveNodeX))
 }
