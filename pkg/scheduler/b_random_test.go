@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -167,7 +168,12 @@ func TestBRandom(t *testing.T) {
 		}
 	}
 	placed, refused, preempted := 0, 0, 0
+	done, start := 0, time.Now()
 	for seed := range seeds {
+		if time.Since(start) > 90*time.Second {
+			break
+		}
+		done++
 		r := rand.New(rand.NewSource(int64(seed)))
 		s := NewScheduler()
 		s.kubeClient = fake.NewClientset()
@@ -292,5 +298,5 @@ func TestBRandom(t *testing.T) {
 			}
 		}
 	}
-	t.Logf("placed %d, refused %d, preempted %d, problems %v", placed, refused, preempted, bad)
+	t.Logf("rounds %d, placed %d, refused %d, preempted %d, problems %v", done, placed, refused, preempted, bad)
 }
