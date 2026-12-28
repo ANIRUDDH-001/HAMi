@@ -13,7 +13,7 @@ jobs:
     timeout-minutes: 45
     env:
       CGO_CFLAGS: '-w -O1'
-      NEW: 'Test_Filter_KeepsACoreForAnOwnerWithoutCores|Test_syncReservations_WithoutCores'
+      NEW: 'Test_Filter_KeepsACoreForAnOwnerWithoutCores|Test_syncReservations_WithoutCores|Test_Preempt_KeepsACore'
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -25,11 +25,11 @@ jobs:
           t() { go test ./pkg/scheduler/ -run "$1" -count=1 -v -timeout 20m > out.log 2>&1; }
           git apply fix-test.patch
           echo "=== 1 master with the new tests"
-          if t "$NEW|TestBReserve|TestBNominated"; then echo "UNEXPECTED PASS"; exit 1; fi
+          if t "$NEW|TestBReserve|TestBNominated|TestBRandom|TestBQuota"; then echo "UNEXPECTED PASS"; exit 1; fi
           show 60
           echo "=== 2 with the fix"
           git apply fix-code.patch
-          t "$NEW|TestBReserve|TestBNominated" || true
+          t "$NEW|TestBReserve|TestBNominated|TestBRandom|TestBQuota" || true
           show 40
           echo "=== 3 break: old case back in reservationMisfit"
           cp pkg/scheduler/reservation.go /tmp/good.go
@@ -38,6 +38,13 @@ jobs:
           if t "$NEW"; then echo "NOT CAUGHT"; else echo "caught"; fi
           show 12
           cp /tmp/good.go pkg/scheduler/reservation.go
+          echo "=== 3b break: only the reservations hold a core"
+          cp pkg/scheduler/preempt.go /tmp/goodp.go
+          sed -i 's/= heldCores(containerDevices\[i\].Usedcores)/= containerDevices[i].Usedcores/' pkg/scheduler/preempt.go
+          if cmp -s /tmp/goodp.go pkg/scheduler/preempt.go; then echo "NOT CHANGED"; exit 1; fi
+          if t "$NEW"; then echo "NOT CAUGHT"; else echo "caught"; fi
+          show 14
+          cp /tmp/goodp.go pkg/scheduler/preempt.go
           rm pkg/scheduler/b_*_test.go
           echo "=== 4 whole suite with the race detector"
           go test ./pkg/... ./cmd/... -short --race -count=1 > out.log 2>&1 && echo "suite: ok" || echo "suite: FAILED"

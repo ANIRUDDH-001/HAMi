@@ -1,29 +1,59 @@
+diff --git a/pkg/scheduler/preempt_reservation_test.go b/pkg/scheduler/preempt_reservation_test.go
+index 2040309..59cc712 100644
+--- a/pkg/scheduler/preempt_reservation_test.go
++++ b/pkg/scheduler/preempt_reservation_test.go
+@@ -41,6 +41,13 @@ func asking(name string, priority int32, mem int64) *corev1.Pod {
+ 	return pod
+ }
+ 
++// askingCores is asking for 1000 MiB and cores.
++func askingCores(name string, cores int64) *corev1.Pod {
++	pod := asking(name, 0, 1000)
++	pod.Spec.Containers[0].Resources.Limits["hami.io/gpucores"] = *resource.NewQuantity(cores, resource.DecimalSI)
++	return pod
++}
++
+ // nominationScheduler returns a scheduler whose lister holds the given pods,
+ // so a test nominates one by setting its status. node-x has one 8192 MiB GPU.
+ func nominationScheduler(t *testing.T, pods ...*corev1.Pod) *Scheduler {
+@@ -79,6 +86,24 @@ func filterOn(t *testing.T, s *Scheduler, pod *corev1.Pod, node string) bool {
+ 	return res.NodeNames != nil && len(*res.NodeNames) == 1 && (*res.NodeNames)[0] == node
+ }
+ 
++// A pod without gpucores does not fit on a GPU whose cores are all used, so
++// other pods must not use them up while it waits for its victims.
++func Test_Preempt_KeepsACoreForANominatedPodWithoutCores(t *testing.T) {
++	high, first := asking("high", 0, 4500), askingCores("first", 50)
++	half, rest := askingCores("half", 50), askingCores("rest", 49)
++	s := nominationScheduler(t, high, first, half, rest)
++	low := holding(trackedOn(moveNodeX, "low", -10), 8000)
++	track(t, s, low)
++	preemptOn(t, s, high, moveNodeX, "low")
++	s.podManager.DelPod(low.Pod)
++	high.Status.NominatedNodeName = moveNodeX
++
++	assert.Assert(t, filterOn(t, s, first, moveNodeX))
++	assert.Assert(t, !filterOn(t, s, half, moveNodeX), "it would use up the cores")
++	assert.Assert(t, filterOn(t, s, rest, moveNodeX), "one core is left")
++	assert.Assert(t, filterOn(t, s, high, moveNodeX), "the pod gets the room it preempted for")
++}
++
+ // Until a nominated pod gets its node, its planned devices are held back from
+ // pods of the same or a lower priority.
+ func Test_Preempt_HoldsDevicesForNominatedPod(t *testing.T) {
 diff --git a/pkg/scheduler/reservation_test.go b/pkg/scheduler/reservation_test.go
-index 16531b8..960a4bf 100644
+index 16531b8..777e2e6 100644
 --- a/pkg/scheduler/reservation_test.go
 +++ b/pkg/scheduler/reservation_test.go
-@@ -24,6 +24,7 @@ import (
- 
- 	"gotest.tools/v3/assert"
- 	corev1 "k8s.io/api/core/v1"
-+	"k8s.io/apimachinery/pkg/api/resource"
- 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
- 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
- 	"k8s.io/apimachinery/pkg/runtime"
-@@ -110,6 +111,27 @@ func Test_Filter_KeepsReservedDevicesForTheOwner(t *testing.T) {
+@@ -110,6 +110,22 @@ func Test_Filter_KeepsReservedDevicesForTheOwner(t *testing.T) {
  	assert.Equal(t, gpuUsedWith(t, s, other), int64(8000), "owner and small, without the reservation")
  }
  
 +// A pod without gpucores does not fit on a GPU whose cores are all used, so
 +// other pods must not use them up next to its reservation.
 +func Test_Filter_KeepsACoreForAnOwnerWithoutCores(t *testing.T) {
-+	withCores := func(name string, cores int64) *corev1.Pod {
-+		pod := asking(name, 0, 1000)
-+		pod.Spec.Containers[0].Resources.Limits["hami.io/gpucores"] = *resource.NewQuantity(cores, resource.DecimalSI)
-+		return pod
-+	}
-+	owner, first := asking("owner", 0, 4000), withCores("first", 50)
-+	half, rest := withCores("half", 50), withCores("rest", 49)
++	owner, first := asking("owner", 0, 4000), askingCores("first", 50)
++	half, rest := askingCores("half", 50), askingCores("rest", 49)
 +	s := nominationScheduler(t, owner, first, half, rest)
 +	sync := withReservations(t, s, reserving("r", "owner", 4000))
 +
@@ -38,7 +68,7 @@ index 16531b8..960a4bf 100644
  func Test_Filter_IgnoresAnExpiredReservation(t *testing.T) {
  	other := asking("other", 0, 4000)
  	s := nominationScheduler(t, other)
-@@ -186,6 +208,18 @@ func Test_syncReservations(t *testing.T) {
+@@ -186,6 +202,18 @@ func Test_syncReservations(t *testing.T) {
  	})
  }
  
